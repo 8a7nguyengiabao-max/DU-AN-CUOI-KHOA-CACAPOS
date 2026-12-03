@@ -1,0 +1,7 @@
+:root{font-family:Arial,sans-serif;font-synthesis:none;text-rendering:optimizeLegibility;-webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;color:#302923;background:#F8F5F2}
+*{box-sizing:border-box}
+html,body,#root{width:100%;min-width:320px;min-height:100%;margin:0}
+body{min-height:100vh;font-family:Arial,sans-serif}
+button,input,select,textarea{font:inherit}
+button{cursor:pointer}
+a{color:inherit}

@@ -1,0 +1,131 @@
+rules_version = '2';
+
+// =====================================================================
+//  FIRESTORE RULES – LỚP BẢO VỆ THẬT (chạy trên server của Google)
+//  Phải khớp với bảng quyền trong src/utils/permissions.js
+//  Sửa xong: Firebase Console -> Firestore -> Rules -> dán -> Publish
+// =====================================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Hàm dùng chung ----------
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function verified() {
+      return signedIn() && request.auth.token.email_verified == true;
+    }
+
+    function userDoc() {
+      return /databases/$(database)/documents/users/$(request.auth.uid);
+    }
+
+    // Vai trò lấy từ document users/{uid} – người dùng KHÔNG tự sửa được trường này
+    function userRole() {
+      return exists(userDoc()) ? get(userDoc()).data.role : "";
+    }
+
+    function isAdmin() {
+      return verified() && userRole() == "admin";
+    }
+
+    // admin hoặc staff đang hoạt động ("locked" bị loại)
+    function canAccess() {
+      return verified() && userRole() in ["admin", "staff"];
+    }
+
+    // Chỉ thay đổi đúng những trường cho phép
+    function onlyChanges(fields) {
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(fields);
+    }
+
+    function validProduct() {
+      let d = request.resource.data;
+      return d.name is string && d.name.size() > 0
+        && d.code is string && d.code.size() > 0
+        && d.price is number && d.price >= 0
+        && d.stock is number && d.stock >= 0;
+    }
+
+    function validCustomer() {
+      let d = request.resource.data;
+      return d.name is string && d.name.size() > 0
+        && d.phone is string && d.phone.size() == 10;
+    }
+
+    // ---------- Người dùng ----------
+    match /users/{userId} {
+      allow read: if signedIn()
+        && (request.auth.uid == userId || isAdmin());
+
+      // Đăng ký: chỉ tự tạo hồ sơ của mình và luôn là "staff"
+      allow create: if signedIn()
+        && request.auth.uid == userId
+        && request.resource.data.role == "staff";
+
+      // Tự sửa hồ sơ: CHỈ name, phone (không thể tự nâng quyền)
+      // Admin: sửa người khác (đổi quyền, khóa), không sửa role của chính mình
+      allow update: if (signedIn()
+          && request.auth.uid == userId
+          && onlyChanges(["name", "phone", "updatedAt"]))
+        || (isAdmin()
+          && request.auth.uid != userId
+          && request.resource.data.role in ["admin", "staff", "locked"]);
+
+      allow delete: if isAdmin() && request.auth.uid != userId;
+    }
+
+    // ---------- Sản phẩm ----------
+    match /products/{id} {
+      allow read: if canAccess();
+      allow create, update: if canAccess() && validProduct();
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Danh mục ----------
+    match /categories/{id} {
+      allow read: if canAccess();
+      allow create, update: if canAccess()
+        && request.resource.data.name is string
+        && request.resource.data.name.size() > 0;
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Đơn hàng ----------
+    match /orders/{id} {
+      allow read: if canAccess();
+
+      // Bán hàng: người tạo phải ghi đúng uid của mình, đơn có hàng và tổng tiền hợp lệ
+      allow create: if canAccess()
+        && request.resource.data.staffId == request.auth.uid
+        && request.resource.data.items is list
+        && request.resource.data.items.size() > 0
+        && request.resource.data.total is number
+        && request.resource.data.total >= 0
+        && request.resource.data.status == "completed";
+
+      // Chỉ Admin được hủy đơn, và chỉ được đổi các trường liên quan việc hủy
+      allow update: if isAdmin()
+        && onlyChanges(["status", "cancelReason", "cancelledAt", "cancelledBy", "cancelledByName"])
+        && request.resource.data.status == "cancelled";
+
+      // Không ai xóa đơn hàng (giữ lịch sử kế toán) – muốn bỏ thì Hủy
+      allow delete: if false;
+    }
+
+    // ---------- Khách hàng ----------
+    match /customers/{id} {
+      allow read: if canAccess();
+      allow create, update: if canAccess() && validCustomer();
+      allow delete: if isAdmin();
+    }
+
+    // ---------- Cài đặt cửa hàng ----------
+    match /settings/{id} {
+      allow read: if canAccess();
+      allow write: if isAdmin();
+    }
+  }
+}
